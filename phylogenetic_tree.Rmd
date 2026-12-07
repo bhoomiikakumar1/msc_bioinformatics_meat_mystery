@@ -1,0 +1,163 @@
+---
+title: "phylogenetic_tree"
+author: "Bhoomika Kumar"
+date: "2026-12-06"
+output: word_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r packages}
+library(treesurgeon)
+library(ape)
+library(phangorn)
+library(phytools)
+```
+
+
+```{r loading}
+# read the alignment
+pdat <- read.phyDat("alignment_clean.aln",
+                    format = "fasta",
+                    type = "AA")
+
+# check the sequences
+pdat
+```
+
+```{r nj, fig.width=9, fig.height=11}
+# protein distances
+dm <- dist.ml(pdat, model = "WAG")
+
+# neighbour-joining tree estimate
+nj_tree <- nj(dm)
+
+# negative or zero branch lengths replacement
+nj_tree$edge.length[nj_tree$edge.length <= 0] <- 1e-6
+
+# plot the unrooted tree
+plot(nj_tree,
+     cex = 0.6,
+     no.margin = TRUE,
+     type = "unrooted")
+```
+```{r root nj, fig.width=9, fig.height=11}
+# the outgroup: use the accession of your E. coli RpoB
+OG <- which(nj_tree$tip.label == "B7MRB3.1")
+stopifnot(length(OG) == 1)
+
+# root the tree using the outgroup
+rooted_NJtree <- root_node(nj_tree, OG)
+
+# plot the rooted tree
+plot(rooted_NJtree, cex = 0.6, no.margin = TRUE)
+```
+```{r}
+# likelihood of the NJ tree under WAG, then optimise it
+fit <- pml(nj_tree, data = pdat, model = "WAG")
+fitWAG <- optim.pml(fit, rearrangement = "NNI")
+
+# the same model with variation in rate between sites (gamma)
+fit_G <- pml(nj_tree, data = pdat, model = "WAG", k = 4)
+fitWAG_G <- optim.pml(fit_G, optGamma = TRUE, rearrangement = "NNI")
+```
+```{r}
+# positive = the gamma model has the lower AIC, so it is preferred
+AIC(fitWAG) - AIC(fitWAG_G)
+
+# keep the preferred model
+if (AIC(fitWAG) - AIC(fitWAG_G) > 0) {
+  best_fit <- fitWAG_G
+} else {
+  best_fit <- fitWAG
+}
+```
+```{r rooting, fig.width=9, fig.height=11}
+# identification of the outgroup sequence
+OG_ml <- which(best_fit$tree$tip.label == "B7MRB3.1")
+rooted_MLtree <- root_node(best_fit$tree, OG_ml)
+
+# root the maximum likelihood tree
+plot(rooted_MLtree, cex = 0.6, no.margin = TRUE)
+```
+
+```{r boostrap, fig.width=9, fig.height=11}
+# bootstrap analysis
+bs <- bootstrap.pml(best_fit, bs = 100, optNni = TRUE, multicore = FALSE,
+                    control = pml.control(trace = 0))
+
+# add the support values to the rooted tree (1 = 100%)
+rooted_MLtree <- clade_support(trees = bs, con = rooted_MLtree, digits = 2)
+
+plot(rooted_MLtree, cex = 0.6, no.margin = TRUE, use.edge.length = FALSE)
+nodelabels(text = rooted_MLtree$node.label, col = "darkred", cex = 0.6, frame = "none")
+```
+
+
+```{r annotating and colouring, fig.width=10, fig.height=11}
+tips <- rooted_MLtree$tip.label
+
+# outgroup label as it appears in the tree
+outgroup <- "B7MRB3.1"
+
+# group of each tip: representative, reference or outgroup
+group <- ifelse(grepl("^REP_", tips), "Representative",
+                ifelse(tips == outgroup, "Outgroup", "Reference"))
+names(group) <- tips
+
+group_data <- factor(group)
+states <- levels(group_data)
+
+# colours
+cols <- c(Outgroup = "#DC267F", Reference = "#008AD0", Representative = "#FFB000")
+cols <- cols[states]
+
+par(mar = c(1.5, 1.5, 1.5, 1.5))
+plot(rooted_MLtree, show.tip.label = TRUE, cex = 0.6)
+par(fg = "transparent")
+tiplabels(pie = to.matrix(group_data, seq = states), piecol = cols, cex = 0.3)
+par(fg = "black")
+legend("bottomleft", legend = states, pch = 16, col = cols, pt.cex = 1.2, cex = 0.8)
+add.scale.bar()
+title("Maximum likelihood tree of RpoB sequences")
+```
+
+```{r values, fig.width = 9, fig.height = 11}
+# plotting the ML tree with support values
+plot(rooted_MLtree, cex = 0.6, no.margin = TRUE, use.edge.length = F)
+nodelabels(text = rooted_MLtree$node.label, col = "darkred", cex = 0.6, frame = "none")
+```
+
+```{r}
+label_lookup <- c(
+  "Q8G514.1" = "Bifidobacterium_longum_Q8G514.1",
+  "A1A317.2" = "Bifidobacterium_adolescentis_A1A317.2",
+  "B7MRB3.1" = "OUTGROUP_Escherichia_coli_B7MRB3.1"
+  # add one line for every reference
+)
+
+new_labels <- rooted_MLtree$tip.label
+hit <- new_labels %in% names(label_lookup)
+new_labels[hit] <- label_lookup[new_labels[hit]]
+rooted_MLtree$tip.label <- new_labels
+
+# the outgroup label has changed, so update it in chunk 1
+outgroup <- "OUTGROUP_Escherichia_coli_B7MRB3.1"
+```
+
+```{r}
+write.tree(rooted_MLtree, file = "tree_rooted.nwk")
+```
+
+
+
+
+
+
+
+
+
+
+
